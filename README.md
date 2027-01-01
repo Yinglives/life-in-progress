@@ -42,3 +42,16 @@ Keep an independent local copy and a second backup outside GitHub. Keep original
 ## Domain
 
 Cloudflare initially provides a `workers.dev` URL. A custom domain can be connected later from the Cloudflare dashboard.
+
+
+## Garmin running mileage sync
+
+The repository includes an optional scheduled sync using Garmin's official Personal API.
+
+1. In Garmin Connect Web, create a Personal API key (Profile & Account → Settings → Personal API Key).
+2. Add the key to this GitHub repository as an Actions secret named `GARMIN_PERSONAL_API_KEY` (Settings → Secrets and variables → Actions → New repository secret).
+3. Run the `Sync Garmin running mileage` workflow once from the Actions tab to test it. After that, it runs every six hours.
+
+The sync reads the selected year's activities with the `running` activity type, sums distance in miles, and updates only the annual Running goal in `src/data/site.json`. It does not publish activity names, dates, routes, pace, heart rate, or FIT files. The API key is never stored in the repository.
+
+Garmin Personal API keys expire on the date selected when creating them; Garmin currently offers 30, 90, 180, or 365 days. The key is shown only once. Store it securely and rotate it before expiry. Garmin's Personal API is intended for personal, non-commercial use.
