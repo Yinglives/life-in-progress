@@ -88,3 +88,7 @@ Worker endpoints:
 - `POST /api/reading/book` records a completed book and requires the same secret.
 
 The database schema is in `migrations/0001_reading.sql`. Before the tracker is live, create a D1 database named `reading-tracker-2027`, add its `READING_DB` binding in `wrangler.jsonc`, apply the migration, and add a Cloudflare Worker secret named `READING_API_TOKEN`. Keep that token in your password manager; never put it in the repository or send it in chat.
+
+The meditation counter also supports a protected correction endpoint:
+- `POST /api/meditation/undo` decrements the annual total by one (never below zero) and requires the existing `MEDITATION_API_TOKEN`.
+- Each undo request uses its own unique request ID so retries of the same request do not subtract twice.
