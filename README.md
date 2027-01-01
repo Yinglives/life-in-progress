@@ -25,10 +25,20 @@ npm run build
 
 The generated site is written to `dist/`.
 
+## Deploy to Cloudflare Workers
+
+This is a static Astro site. No Astro Cloudflare adapter is required.
+
+- Build command: `npm run build`
+- Deploy command: `npx wrangler@latest deploy`
+- Worker name and static asset directory: `wrangler.jsonc`
+
+The Cloudflare Workers Build integration can connect to this GitHub repository and deploy automatically on pushes to `main`.
+
 ## Backups and ownership
 
 Keep an independent local copy and a second backup outside GitHub. Keep original media files in your own archive rather than relying only on embedded third-party media. Review content before publishing because this repository is public.
 
-## Deployment
+## Domain
 
-Deploy to a static host such as Cloudflare Pages or Vercel using `npm run build` and output directory `dist`. Replace the placeholder `site` URL in `astro.config.mjs` with your final domain before production deployment.
+Cloudflare initially provides a `workers.dev` URL. A custom domain can be connected later from the Cloudflare dashboard.
