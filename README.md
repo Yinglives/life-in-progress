@@ -77,17 +77,29 @@ The endpoint only increments the single annual counter and returns the new total
 
 Reading records are stored in a separate Cloudflare D1 database.
 
-- Each finished session records its local date and actual duration in minutes.
-- All minutes count toward the annual total, even on days below the 25-minute target.
-- A reading day is counted when the day's sessions add up to at least 25 minutes.
-- Completed books are stored with their titles and completion dates. The public homepage shows only the count, never the titles or individual sessions.
+- Each daily entry records the minutes spent on a selected book.
+- For the same book and date, submitting again replaces that book's daily total rather than adding it.
+- Total annual minutes sum all book/day totals.
+- A reading day counts when the total across all books reaches at least 25 minutes.
+- The reading library stores title, author, optional book URL, start date, completion date, and calculated total minutes per book.
+- The public homepage shows only annual aggregate totals; book details are behind authenticated API endpoints.
 
-Worker endpoints:
+Worker endpoints (all write and library endpoints require the `READING_API_TOKEN` bearer token):
 - `GET /api/reading` returns only annual aggregate totals.
-- `POST /api/reading/session` records a reading session and requires the `READING_API_TOKEN` secret.
-- `POST /api/reading/book` records a completed book and requires the same secret.
+- `GET /api/reading/books/active` returns active books for the authenticated Shortcut picker.
+- `GET /api/reading/library` returns private book details and per-book total minutes.
+- `POST /api/reading/book/start` adds a book with title, author, optional URL, start date and book ID.
+- `POST /api/reading/book/complete` records a book's completion date.
+- `POST /api/reading/daily` records or replaces today's total minutes for a selected book.
 
-The database schema is in `migrations/0001_reading.sql`. Before the tracker is live, create a D1 database named `reading-tracker-2027`, add its `READING_DB` binding in `wrangler.jsonc`, apply the migration, and add a Cloudflare Worker secret named `READING_API_TOKEN`. Keep that token in your password manager; never put it in the repository or send it in chat.
+Database schema:
+- Initial tables: `migrations/0001_reading.sql`
+- Book library and book attribution: `migrations/0002_reading_library.sql`
+
+After deploying code, apply the second migration in the D1 Console:
+`ALTER TABLE reading_sessions ADD COLUMN book_id TEXT;`
+Create `reading_library` with the rest of the SQL in `migrations/0002_reading_library.sql`.
+Keep the `READING_API_TOKEN` secret in Cloudflare and your own secure password store; never put it in source files or send it in chat.
 
 The meditation counter also supports a protected correction endpoint:
 - `POST /api/meditation/undo` decrements the annual total by one (never below zero) and requires the existing `MEDITATION_API_TOKEN`.
