@@ -4,12 +4,32 @@ interface Env {
     put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
   };
   MEDITATION_API_TOKEN: string;
+  READING_API_TOKEN: string;
+  READING_DB?: D1Database;
   ASSETS: { fetch(request: Request): Promise<Response> };
 }
 
+interface D1Result {
+  success: boolean;
+  meta?: { changes?: number };
+}
+
+interface D1Statement {
+  bind(...values: unknown[]): D1Statement;
+  first<T = Record<string, unknown>>(): Promise<T | null>;
+  run(): Promise<D1Result>;
+}
+
+interface D1Database {
+  prepare(query: string): D1Statement;
+}
+
 const SITE_YEAR = 2027;
-const ANNUAL_TARGET = 730;
-const COUNT_KEY = `meditation:sittings:${SITE_YEAR}`;
+const ANNUAL_MEDITATION_TARGET = 730;
+const MEDITATION_COUNT_KEY = `meditation:sittings:${SITE_YEAR}`;
+const DAILY_READING_TARGET_MINUTES = 25;
+const ANNUAL_READING_DAYS_TARGET = 365;
+const ANNUAL_BOOKS_TARGET = 35;
 
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -31,22 +51,64 @@ function constantTimeEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
+function authorized(request: Request, token: string | undefined): boolean {
+  const authorization = request.headers.get("Authorization") ?? "";
+  const suppliedToken = authorization.startsWith("Bearer ")
+    ? authorization.slice(7).trim()
+    : "";
+  return Boolean(token && constantTimeEqual(suppliedToken, token));
+}
+
+function validLocalDate(value: unknown): value is string {
+  if (typeof value !== "string" || !/^2027-\d{2}-\d{2}$/.test(value)) return false;
+  const [year, month, day] = value.split("-").map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day;
+}
+
+function validRequestId(value: unknown): value is string {
+  return typeof value === "string" && /^[A-Za-z0-9_-]{8,80}$/.test(value);
+}
+
+async function readingSummary(db: D1Database): Promise<Response> {
+  const start = `${SITE_YEAR}-01-01`;
+  const end = `${SITE_YEAR + 1}-01-01`;
+  const [totals, days, books] = await Promise.all([
+    db.prepare(
+      "SELECT COALESCE(SUM(duration_minutes), 0) AS totalMinutes FROM reading_sessions WHERE local_date >= ? AND local_date < ?"
+    ).bind(start, end).first<{ totalMinutes: number }>(),
+    db.prepare(
+      "SELECT COUNT(*) AS daysCompleted FROM (SELECT local_date FROM reading_sessions WHERE local_date >= ? AND local_date < ? GROUP BY local_date HAVING SUM(duration_minutes) >= ?)"
+    ).bind(start, end, DAILY_READING_TARGET_MINUTES).first<{ daysCompleted: number }>(),
+    db.prepare(
+      "SELECT COUNT(*) AS booksCompleted FROM reading_books WHERE completed_on >= ? AND completed_on < ?"
+    ).bind(start, end).first<{ booksCompleted: number }>()
+  ]);
+
+  return json({
+    year: SITE_YEAR,
+    totalMinutes: Number(totals?.totalMinutes ?? 0),
+    readingDays: Number(days?.daysCompleted ?? 0),
+    booksCompleted: Number(books?.booksCompleted ?? 0),
+    dailyTargetMinutes: DAILY_READING_TARGET_MINUTES,
+    readingDaysTarget: ANNUAL_READING_DAYS_TARGET,
+    booksTarget: ANNUAL_BOOKS_TARGET
+  });
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
 
     if (url.pathname === "/api/meditation" && request.method === "GET") {
-      const current = Number((await env.MEDITATION_KV.get(COUNT_KEY)) ?? "0");
-      return json({ year: SITE_YEAR, current, target: ANNUAL_TARGET });
+      const current = Number((await env.MEDITATION_KV.get(MEDITATION_COUNT_KEY)) ?? "0");
+      return json({ year: SITE_YEAR, current, target: ANNUAL_MEDITATION_TARGET });
     }
 
     if (url.pathname === "/api/meditation/sitting" && request.method === "POST") {
-      const authorization = request.headers.get("Authorization") ?? "";
-      const suppliedToken = authorization.startsWith("Bearer ")
-        ? authorization.slice(7).trim()
-        : "";
-
-      if (!env.MEDITATION_API_TOKEN || !constantTimeEqual(suppliedToken, env.MEDITATION_API_TOKEN)) {
+      if (!authorized(request, env.MEDITATION_API_TOKEN)) {
         return json({ error: "Unauthorized" }, 401);
       }
 
@@ -64,19 +126,131 @@ export default {
 
       const eventKey = `meditation:event:${requestId}`;
       const alreadyProcessed = await env.MEDITATION_KV.get(eventKey);
-      const current = Number((await env.MEDITATION_KV.get(COUNT_KEY)) ?? "0");
+      const current = Number((await env.MEDITATION_KV.get(MEDITATION_COUNT_KEY)) ?? "0");
 
       if (alreadyProcessed !== null) {
-        return json({ success: true, duplicate: true, year: SITE_YEAR, current, target: ANNUAL_TARGET });
+        return json({ success: true, duplicate: true, year: SITE_YEAR, current, target: ANNUAL_MEDITATION_TARGET });
       }
 
       const next = current + 1;
-      await env.MEDITATION_KV.put(COUNT_KEY, String(next));
+      await env.MEDITATION_KV.put(MEDITATION_COUNT_KEY, String(next));
       await env.MEDITATION_KV.put(eventKey, String(next), { expirationTtl: 60 * 60 * 24 * 365 });
 
-      return json({ success: true, duplicate: false, year: SITE_YEAR, current: next, target: ANNUAL_TARGET });
+      return json({ success: true, duplicate: false, year: SITE_YEAR, current: next, target: ANNUAL_MEDITATION_TARGET });
+    }
+
+    if (url.pathname === "/api/reading" && request.method === "GET") {
+      if (!env.READING_DB) return json({ error: "Reading database is not connected yet" }, 503);
+      try {
+        return await readingSummary(env.READING_DB);
+      } catch {
+        return json({ error: "Reading summary is temporarily unavailable" }, 500);
+      }
+    }
+
+    if (url.pathname === "/api/reading/session" && request.method === "POST") {
+      if (!authorized(request, env.READING_API_TOKEN)) {
+        return json({ error: "Unauthorized" }, 401);
+      }
+      if (!env.READING_DB) return json({ error: "Reading database is not connected yet" }, 503);
+
+      let body: { requestId?: unknown; localDate?: unknown; durationMinutes?: unknown };
+      try {
+        body = await request.json() as typeof body;
+      } catch {
+        return json({ error: "Expected a JSON body" }, 400);
+      }
+
+      if (!validRequestId(body.requestId)) return json({ error: "A valid requestId is required" }, 400);
+      if (!validLocalDate(body.localDate)) return json({ error: "A valid 2027 localDate is required" }, 400);
+      if (!Number.isInteger(body.durationMinutes) ||
+          Number(body.durationMinutes) < 1 ||
+          Number(body.durationMinutes) > 1440) {
+        return json({ error: "durationMinutes must be a whole number between 1 and 1440" }, 400);
+      }
+
+      try {
+        const result = await env.READING_DB.prepare(
+          "INSERT OR IGNORE INTO reading_sessions (id, local_date, duration_minutes, created_at) VALUES (?, ?, ?, ?)"
+        ).bind(
+          body.requestId,
+          body.localDate,
+          body.durationMinutes,
+          new Date().toISOString()
+        ).run();
+
+        return json({
+          success: true,
+          duplicate: (result.meta?.changes ?? 0) === 0,
+          ...(await readingSummaryData(env.READING_DB))
+        });
+      } catch {
+        return json({ error: "Reading session could not be saved" }, 500);
+      }
+    }
+
+    if (url.pathname === "/api/reading/book" && request.method === "POST") {
+      if (!authorized(request, env.READING_API_TOKEN)) {
+        return json({ error: "Unauthorized" }, 401);
+      }
+      if (!env.READING_DB) return json({ error: "Reading database is not connected yet" }, 503);
+
+      let body: { requestId?: unknown; title?: unknown; completedOn?: unknown };
+      try {
+        body = await request.json() as typeof body;
+      } catch {
+        return json({ error: "Expected a JSON body" }, 400);
+      }
+
+      const title = typeof body.title === "string" ? body.title.trim() : "";
+      if (!validRequestId(body.requestId)) return json({ error: "A valid requestId is required" }, 400);
+      if (!title || title.length > 160) return json({ error: "A book title of 1–160 characters is required" }, 400);
+      if (!validLocalDate(body.completedOn)) return json({ error: "A valid 2027 completedOn date is required" }, 400);
+
+      try {
+        const result = await env.READING_DB.prepare(
+          "INSERT OR IGNORE INTO reading_books (id, title, completed_on, created_at) VALUES (?, ?, ?, ?)"
+        ).bind(
+          body.requestId,
+          title,
+          body.completedOn,
+          new Date().toISOString()
+        ).run();
+
+        return json({
+          success: true,
+          duplicate: (result.meta?.changes ?? 0) === 0,
+          ...(await readingSummaryData(env.READING_DB))
+        });
+      } catch {
+        return json({ error: "Completed book could not be saved" }, 500);
+      }
     }
 
     return env.ASSETS.fetch(request);
   }
 };
+
+async function readingSummaryData(db: D1Database): Promise<{
+  totalMinutes: number;
+  readingDays: number;
+  booksCompleted: number;
+}> {
+  const [totals, days, books] = await Promise.all([
+    db.prepare(
+      "SELECT COALESCE(SUM(duration_minutes), 0) AS totalMinutes FROM reading_sessions WHERE local_date >= ? AND local_date < ?"
+    ).bind(`${SITE_YEAR}-01-01`, `${SITE_YEAR + 1}-01-01`).first<{ totalMinutes: number }>(),
+    db.prepare(
+      "SELECT COUNT(*) AS daysCompleted FROM (SELECT local_date FROM reading_sessions WHERE local_date >= ? AND local_date < ? GROUP BY local_date HAVING SUM(duration_minutes) >= ?)"
+    ).bind(`${SITE_YEAR}-01-01`, `${SITE_YEAR + 1}-01-01`, DAILY_READING_TARGET_MINUTES).first<{ daysCompleted: number }>(),
+    db.prepare(
+      "SELECT COUNT(*) AS booksCompleted FROM reading_books WHERE completed_on >= ? AND completed_on < ?"
+    ).bind(`${SITE_YEAR}-01-01`, `${SITE_YEAR + 1}-01-01`).first<{ booksCompleted: number }>()
+  ]);
+
+  return {
+    totalMinutes: Number(totals?.totalMinutes ?? 0),
+    readingDays: Number(days?.daysCompleted ?? 0),
+    booksCompleted: Number(books?.booksCompleted ?? 0)
+  };
+}
