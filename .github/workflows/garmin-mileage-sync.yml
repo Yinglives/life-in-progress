@@ -1,0 +1,45 @@
+name: Sync Garmin running mileage
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: garmin-running-mileage-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install Garmin Personal API client
+        run: python -m pip install --upgrade garmin-connect-personal-api-python
+
+      - name: Read Garmin running activities and update annual mileage
+        env:
+          GARMIN_PERSONAL_API_KEY: ${{ secrets.GARMIN_PERSONAL_API_KEY }}
+        run: python scripts/sync_garmin_mileage.py
+
+      - name: Commit updated mileage
+        run: |
+          if git diff --quiet -- src/data/site.json; then
+            echo "Mileage is unchanged; no commit needed."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add src/data/site.json
+          git commit -m "Sync annual running mileage from Garmin"
+          git push
