@@ -139,6 +139,45 @@ export default {
       return json({ success: true, duplicate: false, year: SITE_YEAR, current: next, target: ANNUAL_MEDITATION_TARGET });
     }
 
+    if (url.pathname === "/api/meditation/undo" && request.method === "POST") {
+      if (!authorized(request, env.MEDITATION_API_TOKEN)) {
+        return json({ error: "Unauthorized" }, 401);
+      }
+
+      let body: { requestId?: unknown };
+      try {
+        body = await request.json() as { requestId?: unknown };
+      } catch {
+        return json({ error: "Expected a JSON body" }, 400);
+      }
+
+      const requestId = typeof body.requestId === "string" ? body.requestId : "";
+      if (!/^[0-9]{14} *- *[0-9]{6}$/.test(requestId)) {
+        return json({ error: "A valid requestId is required" }, 400);
+      }
+
+      const undoKey = `meditation:undo:${requestId}`;
+      const alreadyUndone = await env.MEDITATION_KV.get(undoKey);
+      const current = Number((await env.MEDITATION_KV.get(MEDITATION_COUNT_KEY)) ?? "0");
+
+      if (alreadyUndone !== null) {
+        return json({ success: true, duplicate: true, year: SITE_YEAR, current, target: ANNUAL_MEDITATION_TARGET });
+      }
+
+      const next = Math.max(0, current - 1);
+      await env.MEDITATION_KV.put(MEDITATION_COUNT_KEY, String(next));
+      await env.MEDITATION_KV.put(undoKey, "1", { expirationTtl: 60 * 60 * 24 * 365 });
+
+      return json({
+        success: true,
+        duplicate: false,
+        undone: current > 0,
+        year: SITE_YEAR,
+        current: next,
+        target: ANNUAL_MEDITATION_TARGET
+      });
+    }
+
     if (url.pathname === "/api/reading" && request.method === "GET") {
       if (!env.READING_DB) return json({ error: "Reading database is not connected yet" }, 503);
       try {
