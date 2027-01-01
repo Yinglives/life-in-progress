@@ -24,15 +24,36 @@ const daysUntil = (date: string) => Math.ceil((new Date(date + "T00:00:00").getT
     <div class="goal-grid">
       {site.goals.map((goal) => {
         const pct = Math.min(100, Math.max(0, goal.current / goal.target * 100));
-        return <article class="goal-card" data-goal-title={goal.title.toLowerCase()}>
-          <div class="goal-top"><h3>{goal.title}</h3>{goal.title.toLowerCase() !== "meditation" && <span>{goal.note}</span>}</div>
-          <div class="goal-number"><span class="goal-current">{goal.current.toLocaleString()}</span> <small>/ <span class="goal-target">{goal.target.toLocaleString()}</span> {goal.unit}</small></div>
-          <div class="track" role="progressbar" aria-valuenow={pct} aria-valuemin="0" aria-valuemax="100"><span class="goal-progress-fill" style={`width:${pct}%`}></span></div>
-          {goal.title.toLowerCase() !== "meditation" && <div class="goal-bottom"><span>{pct.toFixed(1)}% complete</span><span>{(goal.target - goal.current).toLocaleString()} to go</span></div>}
-        </article>;
+        return (
+          <article class="goal-card" data-goal-title={goal.title.toLowerCase()}>
+            {goal.title.toLowerCase() === "reading" ? (
+              <>
+                <div class="goal-top">
+                  <h3>Reading</h3>
+                  <span>A daily 25-minute practice.</span>
+                </div>
+                <div class="reading-stats">
+                  <div><strong data-reading-days>0</strong><span>/ 365 days</span></div>
+                  <div><strong data-reading-hours>0.0</strong><span>hours read</span></div>
+                  <div><strong data-reading-books>0</strong><span>/ 35 books</span></div>
+                </div>
+                <div class="track" role="progressbar" aria-label="Reading days completed" aria-valuenow="0" aria-valuemin="0" aria-valuemax="365" data-reading-track>
+                  <span data-reading-fill style="width:0%"></span>
+                </div>
+              </>
+            ) : (
+              <>
+                <div class="goal-top"><h3>{goal.title}</h3>{goal.title.toLowerCase() !== "meditation" && <span>{goal.note}</span>}</div>
+                <div class="goal-number"><span class="goal-current">{goal.current.toLocaleString()}</span> <small>/ <span class="goal-target">{goal.target.toLocaleString()}</span> {goal.unit}</small></div>
+                <div class="track" role="progressbar" aria-valuenow={pct} aria-valuemin="0" aria-valuemax="100"><span class="goal-progress-fill" style={`width:${pct}%`}></span></div>
+                {goal.title.toLowerCase() !== "meditation" && <div class="goal-bottom"><span>{pct.toFixed(1)}% complete</span><span>{(goal.target - goal.current).toLocaleString()} to go</span></div>}
+              </>
+            )}
+          </article>
+        );
       })}
     </div>
-    <p class="small-note">Edit <code>src/data/site.json</code> to update your goals and progress. Values are starter placeholders.</p>
+    <p class="small-note">Reading days count when your sessions add up to at least 25 minutes in a day. Every logged minute still contributes to total reading time.</p>
   </section>
 
   <section class="section wrap">
@@ -88,7 +109,37 @@ const daysUntil = (date: string) => Math.ceil((new Date(date + "T00:00:00").getT
           if (track) track.setAttribute("aria-valuenow", String(Math.min(100, Math.max(0, current / target * 100))));
         })
         .catch(() => {
-          // Keep the last generated value as a harmless fallback until the API is ready.
+          // Keep the generated value as a fallback until the API is available.
+        });
+    }
+
+    const readingCard = document.querySelector<HTMLElement>('[data-goal-title="reading"]');
+    if (readingCard) {
+      fetch("/api/reading", { cache: "no-store" })
+        .then((response) => {
+          if (!response.ok) throw new Error("Reading totals are not available yet.");
+          return response.json();
+        })
+        .then((data: { readingDays?: number; totalMinutes?: number; booksCompleted?: number; readingDaysTarget?: number }) => {
+          const days = Number(data.readingDays);
+          const minutes = Number(data.totalMinutes);
+          const books = Number(data.booksCompleted);
+          const target = Number(data.readingDaysTarget ?? 365);
+          if (![days, minutes, books, target].every(Number.isFinite) || target <= 0) return;
+          const daysNode = readingCard.querySelector("[data-reading-days]");
+          const hoursNode = readingCard.querySelector("[data-reading-hours]");
+          const booksNode = readingCard.querySelector("[data-reading-books]");
+          const fill = readingCard.querySelector<HTMLElement>("[data-reading-fill]");
+          const track = readingCard.querySelector<HTMLElement>("[data-reading-track]");
+          const pct = Math.min(100, Math.max(0, days / target * 100));
+          if (daysNode) daysNode.textContent = days.toLocaleString();
+          if (hoursNode) hoursNode.textContent = (minutes / 60).toFixed(1);
+          if (booksNode) booksNode.textContent = books.toLocaleString();
+          if (fill) fill.style.width = `${pct}%`;
+          if (track) track.setAttribute("aria-valuenow", String(days));
+        })
+        .catch(() => {
+          // Keep the zero-state display until the Reading database is connected.
         });
     }
   </script>
