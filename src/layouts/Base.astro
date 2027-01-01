@@ -1,0 +1,28 @@
+---
+import "../styles/global.css";
+const { title = "A Life in Progress", description = "Small, consistent actions." } = Astro.props;
+---
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content={description} />
+    <title>{title}</title>
+  </head>
+  <body>
+    <header class="site-header wrap">
+      <a class="brand" href="/">A Life in Progress<span>®</span></a>
+      <nav aria-label="Main navigation">
+        <a href="/journal">Journal</a>
+        <a href="/#goals">Goals</a>
+        <a href="/#about">About</a>
+      </nav>
+    </header>
+    <main><slot /></main>
+    <footer class="wrap footer">
+      <span>Small, consistent actions.</span>
+      <span>© {new Date().getFullYear()} · Personal archive</span>
+    </footer>
+  </body>
+</html>
