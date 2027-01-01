@@ -4,7 +4,7 @@ An archive-first personal website built with Astro. The site is a presentation l
 
 ## Run locally
 
-Requires Node.js 22.12.0 or higher.
+Requires Node.js 22.19.0 or higher.
 
 ```bash
 npm install
