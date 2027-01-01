@@ -187,6 +187,49 @@ export default {
       }
     }
 
+    if (url.pathname === "/api/reading/daily" && request.method === "POST") {
+      if (!authorized(request, env.READING_API_TOKEN)) {
+        return json({ error: "Unauthorized" }, 401);
+      }
+      if (!env.READING_DB) return json({ error: "Reading database is not connected yet" }, 503);
+
+      let body: { localDate?: unknown; durationMinutes?: unknown };
+      try {
+        body = await request.json() as typeof body;
+      } catch {
+        return json({ error: "Expected a JSON body" }, 400);
+      }
+
+      if (!validLocalDate(body.localDate)) {
+        return json({ error: "A valid 2027 localDate is required" }, 400);
+      }
+      if (!Number.isInteger(body.durationMinutes) ||
+          Number(body.durationMinutes) < 1 ||
+          Number(body.durationMinutes) > 1440) {
+        return json({ error: "durationMinutes must be a whole number between 1 and 1440" }, 400);
+      }
+
+      try {
+        const dailyId = `daily-${body.localDate}`;
+        await env.READING_DB.prepare(
+          "INSERT INTO reading_sessions (id, local_date, duration_minutes, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET duration_minutes = excluded.duration_minutes, created_at = excluded.created_at"
+        ).bind(
+          dailyId,
+          body.localDate,
+          body.durationMinutes,
+          new Date().toISOString()
+        ).run();
+
+        return json({
+          success: true,
+          savedForDate: body.localDate,
+          ...(await readingSummaryData(env.READING_DB))
+        });
+      } catch {
+        return json({ error: "Daily reading total could not be saved" }, 500);
+      }
+    }
+
     if (url.pathname === "/api/reading/session" && request.method === "POST") {
       if (!authorized(request, env.READING_API_TOKEN)) {
         return json({ error: "Unauthorized" }, 401);
