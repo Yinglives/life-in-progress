@@ -6,7 +6,7 @@
   "goals": [
     {
       "title": "Running",
-      "current": 0.0,
+      "current": 0,
       "target": 1200,
       "unit": "miles",
       "note": "Annual mileage challenge"
@@ -17,6 +17,13 @@
       "target": 35,
       "unit": "books",
       "note": "Books completed this year"
+    },
+    {
+      "title": "Meditation",
+      "current": 0,
+      "target": 730,
+      "unit": "sittings",
+      "note": "2 sittings per day · 365 days"
     }
   ],
   "countdowns": [
