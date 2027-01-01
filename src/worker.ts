@@ -17,6 +17,7 @@ interface D1Result {
 interface D1Statement {
   bind(...values: unknown[]): D1Statement;
   first<T = Record<string, unknown>>(): Promise<T | null>;
+  all<T = Record<string, unknown>>(): Promise<{ results: T[] }>;
   run(): Promise<D1Result>;
 }
 
@@ -72,6 +73,15 @@ function validRequestId(value: unknown): value is string {
   return typeof value === "string" && /^[A-Za-z0-9_-]{8,80}$/.test(value);
 }
 
+function validCalendarDate(value: unknown): value is string {
+  if (typeof value !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(value)) return false;
+  const [year, month, day] = value.split("-").map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day;
+}
+
 async function readingSummary(db: D1Database): Promise<Response> {
   const start = `${SITE_YEAR}-01-01`;
   const end = `${SITE_YEAR + 1}-01-01`;
@@ -83,8 +93,8 @@ async function readingSummary(db: D1Database): Promise<Response> {
       "SELECT COUNT(*) AS daysCompleted FROM (SELECT local_date FROM reading_sessions WHERE local_date >= ? AND local_date < ? GROUP BY local_date HAVING SUM(duration_minutes) >= ?)"
     ).bind(start, end, DAILY_READING_TARGET_MINUTES).first<{ daysCompleted: number }>(),
     db.prepare(
-      "SELECT COUNT(*) AS booksCompleted FROM reading_books WHERE completed_on >= ? AND completed_on < ?"
-    ).bind(start, end).first<{ booksCompleted: number }>()
+      "SELECT (SELECT COUNT(*) FROM reading_books WHERE completed_on >= ? AND completed_on < ?) + (SELECT COUNT(*) FROM reading_library WHERE completed_on >= ? AND completed_on < ?) AS booksCompleted"
+    ).bind(start, end, start, end).first<{ booksCompleted: number }>()
   ]);
 
   return json({
@@ -187,13 +197,138 @@ export default {
       }
     }
 
+    if (url.pathname === "/api/reading/books/active" && request.method === "GET") {
+      if (!authorized(request, env.READING_API_TOKEN)) {
+        return json({ error: "Unauthorized" }, 401);
+      }
+      if (!env.READING_DB) return json({ error: "Reading database is not connected yet" }, 503);
+
+      try {
+        const result = await env.READING_DB.prepare(
+          "SELECT id, title, author, started_on AS startedOn FROM reading_library WHERE completed_on IS NULL ORDER BY started_on, title"
+        ).all<{ id: string; title: string; author: string | null; startedOn: string }>();
+        return json({
+          books: result.results.map((book) => ({
+            id: book.id,
+            title: book.title,
+            author: book.author,
+            label: book.author ? `${book.title} — ${book.author}` : book.title,
+            startedOn: book.startedOn
+          }))
+        });
+      } catch {
+        return json({ error: "Active reading books are temporarily unavailable" }, 500);
+      }
+    }
+
+    if (url.pathname === "/api/reading/library" && request.method === "GET") {
+      if (!authorized(request, env.READING_API_TOKEN)) {
+        return json({ error: "Unauthorized" }, 401);
+      }
+      if (!env.READING_DB) return json({ error: "Reading database is not connected yet" }, 503);
+
+      try {
+        const result = await env.READING_DB.prepare(
+          "SELECT b.id, b.title, b.author, b.url, b.started_on AS startedOn, b.completed_on AS completedOn, COALESCE(SUM(s.duration_minutes), 0) AS totalMinutes FROM reading_library b LEFT JOIN reading_sessions s ON s.book_id = b.id GROUP BY b.id ORDER BY b.started_on DESC, b.title"
+        ).all<{
+          id: string; title: string; author: string | null; url: string | null;
+          startedOn: string; completedOn: string | null; totalMinutes: number;
+        }>();
+        return json({ books: result.results.map((book) => ({
+          ...book,
+          totalHours: Math.round(Number(book.totalMinutes) / 6) / 10
+        })) });
+      } catch {
+        return json({ error: "Reading library is temporarily unavailable" }, 500);
+      }
+    }
+
+    if (url.pathname === "/api/reading/book/start" && request.method === "POST") {
+      if (!authorized(request, env.READING_API_TOKEN)) {
+        return json({ error: "Unauthorized" }, 401);
+      }
+      if (!env.READING_DB) return json({ error: "Reading database is not connected yet" }, 503);
+
+      let body: { bookId?: unknown; title?: unknown; author?: unknown; url?: unknown; startedOn?: unknown };
+      try {
+        body = await request.json() as typeof body;
+      } catch {
+        return json({ error: "Expected a JSON body" }, 400);
+      }
+
+      const title = typeof body.title === "string" ? body.title.trim() : "";
+      const author = typeof body.author === "string" ? body.author.trim() : "";
+      const link = typeof body.url === "string" ? body.url.trim() : "";
+
+      if (!validRequestId(body.bookId)) return json({ error: "A valid bookId is required" }, 400);
+      if (!title || title.length > 200) return json({ error: "A book title of 1–200 characters is required" }, 400);
+      if (author.length > 160) return json({ error: "Author must be 160 characters or fewer" }, 400);
+      if (link) {
+        try {
+          const parsed = new URL(link);
+          if (parsed.protocol !== "https:" && parsed.protocol !== "http:") throw new Error("Invalid protocol");
+        } catch {
+          return json({ error: "Book URL must be a valid http or https link" }, 400);
+        }
+      }
+      if (!validCalendarDate(body.startedOn)) return json({ error: "A valid startedOn date is required" }, 400);
+
+      try {
+        await env.READING_DB.prepare(
+          "INSERT INTO reading_library (id, title, author, url, started_on, completed_on, created_at, updated_at) VALUES (?, ?, ?, ?, ?, NULL, ?, ?)"
+        ).bind(
+          body.bookId, title, author || null, link || null, body.startedOn,
+          new Date().toISOString(), new Date().toISOString()
+        ).run();
+
+        return json({ success: true, bookId: body.bookId, title });
+      } catch {
+        return json({ error: "Book could not be added. It may already exist." }, 409);
+      }
+    }
+
+    if (url.pathname === "/api/reading/book/complete" && request.method === "POST") {
+      if (!authorized(request, env.READING_API_TOKEN)) {
+        return json({ error: "Unauthorized" }, 401);
+      }
+      if (!env.READING_DB) return json({ error: "Reading database is not connected yet" }, 503);
+
+      let body: { bookId?: unknown; completedOn?: unknown };
+      try {
+        body = await request.json() as typeof body;
+      } catch {
+        return json({ error: "Expected a JSON body" }, 400);
+      }
+
+      if (!validRequestId(body.bookId)) return json({ error: "A valid bookId is required" }, 400);
+      if (!validLocalDate(body.completedOn)) return json({ error: "A valid 2027 completedOn date is required" }, 400);
+
+      try {
+        const existing = await env.READING_DB.prepare(
+          "SELECT id, completed_on AS completedOn FROM reading_library WHERE id = ?"
+        ).bind(body.bookId).first<{ id: string; completedOn: string | null }>();
+        if (!existing) return json({ error: "Book not found" }, 404);
+        if (existing.completedOn) {
+          return json({ success: true, alreadyCompleted: true, completedOn: existing.completedOn });
+        }
+
+        await env.READING_DB.prepare(
+          "UPDATE reading_library SET completed_on = ?, updated_at = ? WHERE id = ?"
+        ).bind(body.completedOn, new Date().toISOString(), body.bookId).run();
+
+        return json({ success: true, bookId: body.bookId, completedOn: body.completedOn });
+      } catch {
+        return json({ error: "Book completion could not be saved" }, 500);
+      }
+    }
+
     if (url.pathname === "/api/reading/daily" && request.method === "POST") {
       if (!authorized(request, env.READING_API_TOKEN)) {
         return json({ error: "Unauthorized" }, 401);
       }
       if (!env.READING_DB) return json({ error: "Reading database is not connected yet" }, 503);
 
-      let body: { localDate?: unknown; durationMinutes?: unknown };
+      let body: { localDate?: unknown; durationMinutes?: unknown; bookId?: unknown };
       try {
         body = await request.json() as typeof body;
       } catch {
@@ -208,21 +343,32 @@ export default {
           Number(body.durationMinutes) > 1440) {
         return json({ error: "durationMinutes must be a whole number between 1 and 1440" }, 400);
       }
+      if (!validRequestId(body.bookId)) return json({ error: "A valid bookId is required" }, 400);
 
       try {
-        const dailyId = `daily-${body.localDate}`;
+        const book = await env.READING_DB.prepare(
+          "SELECT id, completed_on AS completedOn FROM reading_library WHERE id = ?"
+        ).bind(body.bookId).first<{ id: string; completedOn: string | null }>();
+        if (!book) return json({ error: "Book not found. Add it to your reading library first." }, 404);
+        if (book.completedOn && body.localDate > book.completedOn) {
+          return json({ error: "This book is already marked as completed for that date." }, 400);
+        }
+
+        const dailyId = `daily-${body.localDate}-${body.bookId}`;
         await env.READING_DB.prepare(
-          "INSERT INTO reading_sessions (id, local_date, duration_minutes, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET duration_minutes = excluded.duration_minutes, created_at = excluded.created_at"
+          "INSERT INTO reading_sessions (id, local_date, duration_minutes, created_at, book_id) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET duration_minutes = excluded.duration_minutes, created_at = excluded.created_at"
         ).bind(
           dailyId,
           body.localDate,
           body.durationMinutes,
-          new Date().toISOString()
+          new Date().toISOString(),
+          body.bookId
         ).run();
 
         return json({
           success: true,
           savedForDate: body.localDate,
+          bookId: body.bookId,
           ...(await readingSummaryData(env.READING_DB))
         });
       } catch {
