@@ -1,0 +1,32 @@
+{
+  "name": "A Life in Progress",
+  "subtitle": "Small, consistent actions.",
+  "description": "A personal space for learning, creating, exploring and growing.",
+  "year": 2027,
+  "goals": [
+    {
+      "title": "Running",
+      "current": 0,
+      "target": 1200,
+      "unit": "miles",
+      "note": "Annual mileage challenge"
+    },
+    {
+      "title": "Reading",
+      "current": 0,
+      "target": 35,
+      "unit": "books",
+      "note": "Books completed this year"
+    }
+  ],
+  "countdowns": [
+    {
+      "title": "Spring Half Marathon",
+      "date": "2027-04-18"
+    },
+    {
+      "title": "Marathon",
+      "date": "2027-05-02"
+    }
+  ]
+}
