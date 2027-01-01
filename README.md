@@ -72,3 +72,19 @@ Before using the iPhone Shortcut:
 4. Configure an iPhone Shortcut to send an HTTPS POST request to `https://yinglives.com/api/meditation/sitting` with header `Authorization: Bearer <your secret>` and JSON body `{"requestId":"<a newly generated UUID>" }`.
 
 The endpoint only increments the single annual counter and returns the new total. It does not store session times or durations. The public GET endpoint returns only the annual total and target.
+
+## Reading tracker (2027)
+
+Reading records are stored in a separate Cloudflare D1 database.
+
+- Each finished session records its local date and actual duration in minutes.
+- All minutes count toward the annual total, even on days below the 25-minute target.
+- A reading day is counted when the day's sessions add up to at least 25 minutes.
+- Completed books are stored with their titles and completion dates. The public homepage shows only the count, never the titles or individual sessions.
+
+Worker endpoints:
+- `GET /api/reading` returns only annual aggregate totals.
+- `POST /api/reading/session` records a reading session and requires the `READING_API_TOKEN` secret.
+- `POST /api/reading/book` records a completed book and requires the same secret.
+
+The database schema is in `migrations/0001_reading.sql`. Before the tracker is live, create a D1 database named `reading-tracker-2027`, add its `READING_DB` binding in `wrangler.jsonc`, apply the migration, and add a Cloudflare Worker secret named `READING_API_TOKEN`. Keep that token in your password manager; never put it in the repository or send it in chat.
