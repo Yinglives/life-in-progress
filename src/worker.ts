@@ -58,7 +58,7 @@ export default {
       }
 
       const requestId = typeof body.requestId === "string" ? body.requestId : "";
-      if (!/^[0-9a-fA-F-]{36}$/.test(requestId)) {
+      if (!/^\\d{14}-\\d{6}$/.test(requestId)) {
         return json({ error: "A valid requestId is required" }, 400);
       }
 
