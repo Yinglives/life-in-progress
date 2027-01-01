@@ -1,0 +1,19 @@
+---
+import Base from "../../layouts/Base.astro";
+import { getCollection } from "astro:content";
+const entries = (await getCollection("journal", ({ data }) => !data.draft))
+  .sort((a, b) => b.data.date.valueOf() - a.data.date.valueOf());
+---
+<Base title="Journal · A Life in Progress">
+  <section class="page-intro wrap">
+    <p class="eyebrow">NOTES ALONG THE WAY</p>
+    <h1>Journal<span>.</span></h1>
+    <p class="lead">Thoughts, observations and things worth keeping.</p>
+  </section>
+  <section class="wrap entry-list journal-list">
+    {entries.map((entry) => <a class="entry" href={`/journal/${entry.id}/`}>
+      <time>{entry.data.date.toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" })}</time>
+      <div><h3>{entry.data.title}</h3><p>{entry.data.summary}</p></div><span>↗</span>
+    </a>)}
+  </section>
+</Base>
