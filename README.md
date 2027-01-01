@@ -92,3 +92,11 @@ The database schema is in `migrations/0001_reading.sql`. Before the tracker is l
 The meditation counter also supports a protected correction endpoint:
 - `POST /api/meditation/undo` decrements the annual total by one (never below zero) and requires the existing `MEDITATION_API_TOKEN`.
 - Each undo request uses its own unique request ID so retries of the same request do not subtract twice.
+
+### Simple daily reading entry
+
+For the one-button iPhone Shortcut, use `POST /api/reading/daily` with the `READING_API_TOKEN` bearer authorization and JSON fields:
+- `localDate`: the local calendar date in `yyyy-MM-dd` format.
+- `durationMinutes`: today's total reading minutes as a whole number from 1 to 1440.
+
+The endpoint stores one daily total per date. Submitting again for the same date replaces that day's total instead of adding to it. Annual reading time and 25-minute reading days are calculated from these daily totals.
